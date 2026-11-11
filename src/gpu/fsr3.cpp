@@ -261,3 +261,12 @@ bool FsrEvaluate(ID3D12Device* device, ID3D12GraphicsCommandList* list, const Dl
     return true;
 }
 } // namespace
+
+void Fsr3Shutdown()
+{
+    for (auto& retired : g_fsr3.retired)
+        ffxDestroyContext(&retired.context, nullptr);
+    if (g_fsr3.context)
+        ffxDestroyContext(&g_fsr3.context, nullptr);
+    g_fsr3 = {};
+}

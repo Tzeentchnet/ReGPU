@@ -12,6 +12,9 @@ void Log(const char* fmt, ...);
 void LogStart();
 // Waits (up to 2 s) until queued lines are written: call before the process dies (a crash handler).
 void LogFlush();
+// Flushes and joins the optional asynchronous writer, then closes the log file. Lines logged after
+// this go to stderr only.
+void LogStop();
 [[noreturn]] void Fatal(const char* fmt, ...);
 // The last n lines (up to 2000 are kept), for the debug server.
 std::vector<std::string> LogTail(size_t n);

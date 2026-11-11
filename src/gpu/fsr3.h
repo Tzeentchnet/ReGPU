@@ -6,3 +6,6 @@
 bool Fsr3Evaluate(ID3D12Device* device, ID3D12GraphicsCommandList* list, const DlssSetup& setup, const DlssFrame& frame, float sharpness);
 // The same with the FidelityFX ML upscaler (FSR 4), when REGPU_FSR4=1 and this GPU lists it; otherwise FSR 3.
 bool Fsr4Evaluate(ID3D12Device* device, ID3D12GraphicsCommandList* list, const DlssSetup& setup, const DlssFrame& frame, float sharpness);
+// Destroys the current and retired FidelityFX contexts (FSR 3 and FSR 4). Called by regpu::Stop
+// after the GPU is idle.
+void Fsr3Shutdown();

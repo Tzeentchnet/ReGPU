@@ -14,12 +14,16 @@
 #include <thread>
 #include <vector>
 
+#include "lifecycle.h"
+
 namespace
 {
 std::mutex g_logMutex;
 std::condition_variable g_logCv;
 std::deque<std::string> g_queue; // lines waiting for the writer thread
 bool g_writerStarted = false;
+bool g_writerStopping = false;
+ReGpuOwnedThread g_writer;
 std::mutex g_fileMutex;       // g_logFile, g_fileReady and g_early
 FILE* g_logFile = nullptr;
 bool g_fileReady = false;     // LogStart has run: Config::userDir is final
@@ -84,7 +88,9 @@ void WriterLoop()
     {
         {
             std::unique_lock lock(g_logMutex);
-            g_logCv.wait(lock, [] { return !g_queue.empty(); });
+            g_logCv.wait(lock, [] { return g_writerStopping || !g_queue.empty(); });
+            if (g_writerStopping && g_queue.empty())
+                break;
             batch.swap(g_queue);
         }
         WriteLines(batch);
@@ -112,10 +118,15 @@ void Write(const char* prefix, const char* fmt, va_list args)
         WriteLines({ line });
         return;
     }
-    if (!g_writerStarted)
+    if (!g_writerStarted && !g_writerStopping)
     {
         g_writerStarted = true;
-        std::thread(WriterLoop).detach();
+        g_writer = std::thread(WriterLoop);
+    }
+    if (g_writerStopping)
+    {
+        WriteLines({ line });
+        return;
     }
     if (g_queue.size() < 200000)
         g_queue.emplace_back(line);
@@ -142,7 +153,33 @@ void LogFlush()
         }
         Sleep(50);
     }
-    Sleep(50); // (the batch the writer took may still be in flight)
+    if (g_writerStarted)
+        Sleep(50); // (the batch the writer took may still be in flight)
+}
+
+void LogStop()
+{
+    {
+        std::lock_guard lock(g_logMutex);
+        g_writerStopping = true;
+    }
+    g_logCv.notify_all();
+    if (g_writer.joinable())
+        g_writer.join();
+    {
+        std::lock_guard lock(g_logMutex);
+        g_writerStarted = false;
+    }
+    // Lines logged after this go to stderr only: g_fileReady stays set (ReGPU cannot be started
+    // again), so they are neither written to a closed file nor held in g_early.
+    std::lock_guard lock(g_fileMutex);
+    g_fileReady = true;
+    g_early.clear();
+    if (g_logFile)
+    {
+        fclose(g_logFile);
+        g_logFile = nullptr;
+    }
 }
 
 void Fatal(const char* fmt, ...)

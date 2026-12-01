@@ -81,7 +81,10 @@ Your runtime already has these: they are the pieces any XenonRecomp port builds 
 and memory. ReGPU never touches the rest of the kernel (files, threads, XAM, audio), which stays yours.
 After the game has stopped submitting graphics work, call `regpu::Stop()` from a host thread. It is
 idempotent, saves the caches, joins ReGPU's workers, calls `joinThreads` when supplied, and releases
-graphics resources. A stopped ReGPU instance cannot be started again.
+graphics resources. A stopped ReGPU instance cannot be started again. Do not call it from a guest
+thread or while holding the guest interrupt lock. If a guest GPU thread has not returned within
+`REGPU_STOP_TIMEOUT_MS` (default 2000), for example because an interrupt callback never returns,
+`Stop` logs it and returns without calling `joinThreads` or releasing the renderer.
 
 The renderer currently assumes the game draws at 1280x720, as most Xbox 360 games do (see
 [`docs/xenos-notes.md`](docs/xenos-notes.md)).

@@ -14,7 +14,7 @@
 #include "render/presenter.h"
 
 void FrameStop();
-void GpuStop();
+bool GpuStop();
 void GpuLogState();
 void GpuInit();
 
@@ -52,7 +52,6 @@ void Start()
     std::lock_guard lock(g_lifecycleMutex);
     if (g_lifecycle != Lifecycle::NotStarted)
         Fatal("regpu::Start called more than once");
-    ReGpuLifecycleStart();
     g_base = GetHost().base;
     LogStart(); // regpu.log in Config::userDir, now that the host has set it
     DebugServerStart(); // REGPU_DEBUG=1: tools/regpuctl.py drives the running game
@@ -78,12 +77,21 @@ void Stop()
     Log("lifecycle: stop requested");
     ReGpuRequestStop();
     DebugServerStop();
-    GpuStop();
+    const bool gpuStopped = GpuStop();
     ShaderScanStop();
-    FrameStop();
-    RendererStop();
-    PresenterStop();
-    Log("lifecycle: all ReGPU threads joined");
+    if (gpuStopped)
+    {
+        FrameStop();
+        RendererStop();
+        PresenterStop();
+        Log("lifecycle: all ReGPU threads joined");
+    }
+    else
+    {
+        // A guest GPU thread is still running and can return into the renderer: leave it, the frame
+        // compositor and the presenter as they are (released, as without Stop, when the process ends).
+        Log("lifecycle: stop timed out; the renderer, frame compositor and presenter were left running");
+    }
     LogStop();
 
     {

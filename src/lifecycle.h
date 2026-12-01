@@ -4,7 +4,6 @@
 #include <thread>
 #include <utility>
 
-void ReGpuLifecycleStart();
 void ReGpuRequestStop();
 bool ReGpuStopping();
 bool ReGpuWaitForStop(std::chrono::milliseconds timeout);

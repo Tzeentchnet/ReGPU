@@ -1744,22 +1744,35 @@ void GpuStartInterruptThread()
     regpu::GetHost().createThread("gpu command processor", CommandProcessorThreadEntry);
 }
 
-void GpuStop()
+// False if a guest GPU thread (the vblank interrupt thread or the command processor) had not left
+// its loop by the deadline: one stuck in a guest interrupt callback that never returns. That thread
+// is left running: the host's joinThreads is not called (it would wait for it), and the work ring,
+// the draw thread and the rest of the GPU state it can still reach stay as they are.
+// REGPU_STOP_TIMEOUT_MS: the deadline (default 2000).
+bool GpuStop()
 {
     g_gpu.interruptCv.notify_all();
 
+    static const char* timeoutEnv = getenv("REGPU_STOP_TIMEOUT_MS");
+    const auto timeout = std::chrono::milliseconds(timeoutEnv ? std::clamp(atoi(timeoutEnv), 0, 600000) : 2000);
     bool guestThreadsStarted = false;
+    uint32_t stillRunning = 0;
     {
-        std::lock_guard lock(g_guestThreadMutex);
+        std::unique_lock lock(g_guestThreadMutex);
         guestThreadsStarted = g_gpu.interruptThread;
+        g_guestThreadCv.wait_for(lock, timeout, [] { return g_guestThreads == 0; });
+        stillRunning = g_guestThreads;
+    }
+    if (stillRunning)
+    {
+        Log("lifecycle: %u guest GPU thread(s) still running after %lld ms (a guest interrupt callback that does not return?); "
+            "left detached: joinThreads is not called and GPU state is not released",
+            stillRunning, (long long)timeout.count());
+        return false;
     }
     if (guestThreadsStarted && regpu::GetHost().joinThreads)
         regpu::GetHost().joinThreads();
-    {
-        std::unique_lock lock(g_guestThreadMutex);
-        g_guestThreadCv.wait(lock, [] { return g_guestThreads == 0; });
-    }
-    if (guestThreadsStarted && !regpu::GetHost().joinThreads)
+    else if (guestThreadsStarted)
         Log("lifecycle: host did not provide joinThreads; guest GPU threads stopped but their host handles were not joined");
 
     work::g_stop.store(true, std::memory_order_release);
@@ -1795,6 +1808,7 @@ void GpuStop()
         CloseHandle(g_drawWorkerHandle);
         g_drawWorkerHandle = nullptr;
     }
+    return true;
 }
 
 uint64_t GpuSwapCount() { return g_gpu.swaps; }

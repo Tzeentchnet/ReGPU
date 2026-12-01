@@ -194,11 +194,18 @@ Config& GetConfig();
 Host& GetHost();
 
 // Opens the window and the D3D12 device, and starts the command processor. Call once, after filling
-// in Config and Host, before the game calls VdInitializeRingBuffer.
+// in Config and Host, before the game calls VdInitializeRingBuffer. Start holds the lifecycle lock
+// until it returns, so a SaveCaches or Stop from another thread during a long first boot waits for it.
 void Start();
 // Call from a host thread after the game stops submitting GPU work. Stops accepting new work,
 // wakes and joins ReGPU-owned threads, asks the host to join its guest threads, saves caches,
-// and releases resources. Idempotent; ReGPU cannot be started again.
+// and releases resources. Idempotent and safe to call from several threads; ReGPU cannot be
+// started again. Never call it from a guest thread (one made through Host::createThread, or a
+// guest interrupt callback), or while holding the guest interrupt lock (Host::interruptLockAcquire)
+// or another lock such a thread can wait for: Stop waits for those threads. The wait is bounded
+// (REGPU_STOP_TIMEOUT_MS, default 2000): a guest GPU thread still running at the deadline, such as
+// one stuck in an interrupt callback, is logged and left running, joinThreads is not called, and
+// the renderer and presenter are not released.
 void Stop();
 // The debug server's controller (REGPU_DEBUG=1; tools/regpuctl.py press/hold/stick/trigger): the game
 // merges it into player 1's pad where it reads XInput (XInputGetState / XamInputGetState). False when

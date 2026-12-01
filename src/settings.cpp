@@ -33,6 +33,8 @@ enum class Lifecycle
 std::mutex g_lifecycleMutex;
 std::condition_variable g_lifecycleCv;
 Lifecycle g_lifecycle = Lifecycle::NotStarted;
+// Stop's result, for later and concurrent calls: false once a guest GPU thread was left running.
+bool g_stopFinished = true;
 }
 
 Config& GetConfig()
@@ -60,16 +62,16 @@ void Start()
     g_lifecycle = Lifecycle::Running;
 }
 
-void Stop()
+bool Stop()
 {
     {
         std::unique_lock lock(g_lifecycleMutex);
         if (g_lifecycle == Lifecycle::NotStarted || g_lifecycle == Lifecycle::Stopped)
-            return;
+            return g_stopFinished;
         if (g_lifecycle == Lifecycle::Stopping)
         {
             g_lifecycleCv.wait(lock, [] { return g_lifecycle == Lifecycle::Stopped; });
-            return;
+            return g_stopFinished;
         }
         g_lifecycle = Lifecycle::Stopping;
     }
@@ -82,23 +84,27 @@ void Stop()
     if (gpuStopped)
     {
         FrameStop();
-        RendererStop();
-        PresenterStop();
+        // RendererStop saves the caches. False: the GPU queue never went idle; the device stays.
+        PresenterStop(RendererStop());
         Log("lifecycle: all ReGPU threads joined");
     }
     else
     {
         // A guest GPU thread is still running and can return into the renderer: leave it, the frame
         // compositor and the presenter as they are (released, as without Stop, when the process ends).
-        Log("lifecycle: stop timed out; the renderer, frame compositor and presenter were left running");
+        // The caches are still saved: RendererStop, which would have, is skipped.
+        RendererSaveCaches();
+        Log("lifecycle: stop timed out; caches saved; the renderer, frame compositor and presenter were left running");
     }
     LogStop();
 
     {
         std::lock_guard lock(g_lifecycleMutex);
+        g_stopFinished = gpuStopped;
         g_lifecycle = Lifecycle::Stopped;
     }
     g_lifecycleCv.notify_all();
+    return gpuStopped;
 }
 
 void Config::RenderSize(uint32_t& w, uint32_t& h) const

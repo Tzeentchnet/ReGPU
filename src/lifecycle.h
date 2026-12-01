@@ -7,6 +7,9 @@
 void ReGpuRequestStop();
 bool ReGpuStopping();
 bool ReGpuWaitForStop(std::chrono::milliseconds timeout);
+// How long Stop waits for a thread or the GPU queue before giving up on it: REGPU_STOP_TIMEOUT_MS
+// (default 2000, at most 600000).
+std::chrono::milliseconds ReGpuStopTimeout();
 
 // Stop joins owned threads. Detaching only at static destruction preserves the old process-exit
 // behavior for hosts that have not adopted Stop yet instead of terminating on a joinable thread.

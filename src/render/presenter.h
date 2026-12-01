@@ -7,7 +7,8 @@ void PresenterInit();
 // Host::presentImage is set and REGPU_NO_HOST_PRESENT is not (decided in PresenterInit): the renderer
 // hands its pictures to the host instead of PresenterRecordCopy / PresenterPresent.
 bool PresenterHostPresents();
-void PresenterStop();
+// releaseDevice false (the renderer's queue never went idle): only joins the presenter's thread.
+void PresenterStop(bool releaseDevice = true);
 // The size the game renders at (settings.h: resolution and forced aspect ratio). The swap
 // chain is the resolution; the image is centred in it and the swap chain stretches to the
 // window.

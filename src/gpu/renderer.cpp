@@ -8914,7 +8914,8 @@ void QueueInStream(std::vector<ID3D12CommandList*> lists)
 }
 
 // Waits until everything submitted to the queue so far has finished.
-void WaitForQueueIdle(DWORD timeoutMs = 2000)
+// False if the queue had not finished by the deadline.
+bool WaitForQueueIdle(DWORD timeoutMs = 2000)
 {
     g_r.recorder.Real(); // (hand-offs still in the replay stream queue their lists first)
     SubmitLists(0, nullptr); // (queued lists first: the signal follows them)
@@ -8924,6 +8925,7 @@ void WaitForQueueIdle(DWORD timeoutMs = 2000)
     {
         WaitFenceValue(value, timeoutMs);
     }
+    return g_r.fence->GetCompletedValue() >= value;
 }
 
 // A D3D query's count to the readback buffer. Resolved together at the frame's end (one copy over
@@ -12823,7 +12825,7 @@ void ReleaseRendererResources()
         writebacks.clear();
 }
 
-void RendererStop()
+bool RendererStop()
 {
     StopDrawWorkers();
     prehash::Stop();
@@ -12837,10 +12839,19 @@ void RendererStop()
     g_diskWriter.Stop();
     g_pipelineLibrary.MaybeSave(true);
 
-    if (g_r.ok)
-        WaitForQueueIdle(INFINITE);
+    // Bounded (REGPU_STOP_TIMEOUT_MS): a queue that never drains (a hung driver, a fence that is never
+    // signalled) must not keep the game from closing. The GPU may still use what it was given, so
+    // nothing is released then; the process's exit frees it.
+    const auto timeout = ReGpuStopTimeout();
+    const bool idle = !g_r.ok || WaitForQueueIdle(DWORD(timeout.count()));
     overwrite::Stop();
     g_r.recorder.Stop();
+    if (!idle)
+    {
+        Log("lifecycle: the GPU queue was not idle after %lld ms; renderer resources were not released",
+            (long long)timeout.count());
+        return false;
+    }
     if (g_r.fenceEvent)
     {
         CloseHandle(g_r.fenceEvent);
@@ -12858,6 +12869,7 @@ void RendererStop()
         CloseHandle(g_profiledWorker);
         g_profiledWorker = nullptr;
     }
+    return true;
 }
 
 void regpu::SetGameWidescreen(bool on) { g_gameWidescreen.store(on, std::memory_order_relaxed); }

@@ -205,8 +205,12 @@ void Start();
 // or another lock such a thread can wait for: Stop waits for those threads. The wait is bounded
 // (REGPU_STOP_TIMEOUT_MS, default 2000): a guest GPU thread still running at the deadline, such as
 // one stuck in an interrupt callback, is logged and left running, joinThreads is not called, and
-// the renderer and presenter are not released.
-void Stop();
+// the renderer and presenter are not released; the caches are still saved. Returns false then (and
+// from every later call): that thread can still call Host's functions, so the host must keep them,
+// and what they use, valid. True: no ReGPU or guest GPU thread is left running. Also bounded by
+// REGPU_STOP_TIMEOUT_MS: the wait for the GPU queue to finish (graphics objects are not released if
+// it has not; Stop still returns true).
+bool Stop();
 // The debug server's controller (REGPU_DEBUG=1; tools/regpuctl.py press/hold/stick/trigger): the game
 // merges it into player 1's pad where it reads XInput (XInputGetState / XamInputGetState). False when
 // nothing is held. Buttons use the XInput bits.

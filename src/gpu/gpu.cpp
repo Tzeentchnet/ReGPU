@@ -127,7 +127,11 @@ std::mutex g_watchdogMutex;
 HANDLE g_drawWorkerHandle = nullptr;
 std::mutex g_guestThreadMutex;
 std::condition_variable g_guestThreadCv;
+// Guest GPU threads running their loop. Counted as each one starts: createThread reports nothing,
+// and a host may create a thread late or not at all (once its own shutdown has begun).
 uint32_t g_guestThreads = 0;
+// Set by GpuStop: a guest GPU thread that starts after it returns at once, uncounted.
+bool g_guestThreadsClosed = false;
 
 void RaiseInterrupt(uint32_t source, uint32_t cpu)
 {
@@ -1664,14 +1668,27 @@ void GuestThreadFinished()
     g_guestThreadCv.notify_all();
 }
 
+bool GuestThreadStarted()
+{
+    std::lock_guard lock(g_guestThreadMutex);
+    if (g_guestThreadsClosed)
+        return false;
+    g_guestThreads++;
+    return true;
+}
+
 void InterruptThreadEntry(PPCContext& ctx)
 {
+    if (!GuestThreadStarted())
+        return;
     InterruptLoop(ctx);
     GuestThreadFinished();
 }
 
 void CommandProcessorThreadEntry(PPCContext& ctx)
 {
+    if (!GuestThreadStarted())
+        return;
     CommandProcessorLoop(ctx);
     GuestThreadFinished();
 }
@@ -1739,7 +1756,6 @@ void GpuStartInterruptThread()
     if (g_gpu.interruptThread || ReGpuStopping())
         return;
     g_gpu.interruptThread = true;
-    g_guestThreads = 2;
     regpu::GetHost().createThread("gpu vblank irq", InterruptThreadEntry);
     regpu::GetHost().createThread("gpu command processor", CommandProcessorThreadEntry);
 }
@@ -1748,17 +1764,18 @@ void GpuStartInterruptThread()
 // its loop by the deadline: one stuck in a guest interrupt callback that never returns. That thread
 // is left running: the host's joinThreads is not called (it would wait for it), and the work ring,
 // the draw thread and the rest of the GPU state it can still reach stay as they are.
-// REGPU_STOP_TIMEOUT_MS: the deadline (default 2000).
+// REGPU_STOP_TIMEOUT_MS: the deadline (default 2000). Only threads that have started count: one the
+// host never created, or that starts after this, does not hold Stop up (it returns without running).
 bool GpuStop()
 {
     g_gpu.interruptCv.notify_all();
 
-    static const char* timeoutEnv = getenv("REGPU_STOP_TIMEOUT_MS");
-    const auto timeout = std::chrono::milliseconds(timeoutEnv ? std::clamp(atoi(timeoutEnv), 0, 600000) : 2000);
+    const auto timeout = ReGpuStopTimeout();
     bool guestThreadsStarted = false;
     uint32_t stillRunning = 0;
     {
         std::unique_lock lock(g_guestThreadMutex);
+        g_guestThreadsClosed = true;
         guestThreadsStarted = g_gpu.interruptThread;
         g_guestThreadCv.wait_for(lock, timeout, [] { return g_guestThreads == 0; });
         stillRunning = g_guestThreads;

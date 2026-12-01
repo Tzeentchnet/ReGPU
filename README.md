@@ -84,7 +84,9 @@ idempotent, saves the caches, joins ReGPU's workers, calls `joinThreads` when su
 graphics resources. A stopped ReGPU instance cannot be started again. Do not call it from a guest
 thread or while holding the guest interrupt lock. If a guest GPU thread has not returned within
 `REGPU_STOP_TIMEOUT_MS` (default 2000), for example because an interrupt callback never returns,
-`Stop` logs it and returns without calling `joinThreads` or releasing the renderer.
+`Stop` logs it, saves the caches and returns `false` without calling `joinThreads` or releasing the
+renderer. That thread can still call `Host`'s functions, so keep them and what they use valid. `true`
+means no ReGPU or guest GPU thread is left running.
 
 The renderer currently assumes the game draws at 1280x720, as most Xbox 360 games do (see
 [`docs/xenos-notes.md`](docs/xenos-notes.md)).

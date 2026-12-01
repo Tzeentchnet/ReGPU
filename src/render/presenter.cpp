@@ -518,11 +518,13 @@ void PresenterInit()
 
 // No presenter thread runs when the host presents; the device and queue references released here are
 // ReGPU's own (the host's Config::hostDevice and hostQueue stay alive).
-void PresenterStop()
+void PresenterStop(bool releaseDevice)
 {
     g_p.cv.notify_all();
     if (g_presenterThread.joinable())
         g_presenterThread.join();
+    if (!releaseDevice)
+        return;
     if (g_p.fenceEvent)
     {
         CloseHandle(g_p.fenceEvent);
